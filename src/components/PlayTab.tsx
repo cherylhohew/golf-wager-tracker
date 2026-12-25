@@ -5,12 +5,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  ExternalLink,
   Flag,
   Info,
   LayoutGrid,
   ListOrdered,
   Map as MapIcon,
-  Maximize2,
   Minus,
   Plus,
   RotateCcw,
@@ -99,11 +99,16 @@ export const PlayTab: React.FC<PlayTabProps> = ({
   const [quickName, setQuickName] = useState('');
   const [showQuickAdd, setShowQuickAdd] = useState(false);
 
+  // Home page Course Map & Holes Explorer modal
+  const [showCourseGuideModal, setShowCourseGuideModal] = useState(false);
+  const [guideTab, setGuideTab] = useState<'overview' | 'holes'>('overview');
+  const [guideHoleIdx, setGuideHoleIdx] = useState(0);
+  const [guideHoleMedia, setGuideHoleMedia] = useState<'map' | 'photo'>('map');
+
   // Active round view state
   const [viewMode, setViewMode] = useState<'hole' | 'scorecard'>('hole');
   const [mediaMode, setMediaMode] = useState<'photo' | 'map' | 'overview'>('photo');
   const [showTip, setShowTip] = useState(false);
-  const [zoomImage, setZoomImage] = useState<{ url: string; title: string } | null>(null);
   const [showFinishModal, setShowFinishModal] = useState(false);
 
   const playerMap = useMemo(
@@ -190,10 +195,6 @@ export const PlayTab: React.FC<PlayTabProps> = ({
 
   const handleStartRound = () => {
     if (!canStart) return;
-    const scores: Record<string, (number | null)[]> = {};
-    for (const id of validSelectedIds) {
-      scores[id] = Array.from({ length: parsedHoles }, () => null);
-    }
 
     const loopSuffix =
       loopOption === 'front9'
@@ -213,6 +214,12 @@ export const PlayTab: React.FC<PlayTabProps> = ({
     const holeNumbers = isTmccPreset
       ? presetHoles.map((h) => h.hole)
       : Array.from({ length: parsedHoles }, (_, i) => i + 1);
+
+    // Pre-set every hole's default score to Par
+    const scores: Record<string, (number | null)[]> = {};
+    for (const id of validSelectedIds) {
+      scores[id] = [...pars];
+    }
 
     const newRound: ActiveRound = {
       id: generateId('rd'),
@@ -236,8 +243,8 @@ export const PlayTab: React.FC<PlayTabProps> = ({
     setShowTip(false);
     onToast(
       isTmccPreset
-        ? `${selectedTmccMeta.shortName} started — play well!`
-        : 'Round started — play well!'
+        ? `${selectedTmccMeta.shortName} started — holes preset to Par!`
+        : 'Round started — holes preset to Par!'
     );
   };
 
@@ -377,15 +384,14 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                 id="setup-course-map-btn"
                 type="button"
                 className="btn btn-outline btn-sm"
-                onClick={() =>
-                  setZoomImage({
-                    url: selectedTmccMeta.overviewMapUrl,
-                    title: `${selectedTmccMeta.name} — Full 18-Hole Layout Map`,
-                  })
-                }
+                onClick={() => {
+                  setGuideTab('overview');
+                  setGuideHoleIdx(0);
+                  setShowCourseGuideModal(true);
+                }}
               >
                 <MapIcon size={15} />
-                Course Map
+                Map &amp; Holes
               </button>
             )}
           </div>
@@ -780,30 +786,195 @@ export const PlayTab: React.FC<PlayTabProps> = ({
           Tee Off — {parsedHoles} Holes ({formatMoney(totalPot, data.currency)} Pot)
         </button>
 
-        {zoomImage && (
-          <div className="modal-backdrop" onClick={() => setZoomImage(null)}>
-            <div className="modal-sheet map-modal" onClick={(e) => e.stopPropagation()}>
-              <div className="card-header">
-                <h3 className="section-title" style={{ fontSize: '1.05rem' }}>
-                  {zoomImage.title}
-                </h3>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  aria-label="Close map"
-                  onClick={() => setZoomImage(null)}
-                >
-                  <X size={16} />
-                </button>
+        {showCourseGuideModal && isTmccPreset && (() => {
+          const allCourseHoles = getCourseHolesForPreset(
+            courseFamily === 'tampines' ? 'tmcc-tampines-18' : 'tmcc-garden-18'
+          );
+          const inspectedHole = allCourseHoles[guideHoleIdx] ?? allCourseHoles[0];
+          const holeImgUrl =
+            guideHoleMedia === 'map'
+              ? inspectedHole?.strokeSaverUrl
+              : inspectedHole?.photoUrl;
+          const activeUrl =
+            guideTab === 'overview' ? selectedTmccMeta.overviewMapUrl : holeImgUrl;
+
+          return (
+            <div
+              className="modal-backdrop"
+              onClick={() => setShowCourseGuideModal(false)}
+            >
+              <div
+                className="modal-sheet map-modal"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="card-header" style={{ marginBottom: 10 }}>
+                  <div>
+                    <p className="section-kicker" style={{ marginBottom: 2 }}>
+                      {selectedTmccMeta.designer}
+                    </p>
+                    <h3 className="section-title" style={{ fontSize: '1.08rem' }}>
+                      {selectedTmccMeta.name}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    aria-label="Close course guide"
+                    onClick={() => setShowCourseGuideModal(false)}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                {/* Switch between Overview Map and Browse Holes */}
+                <div className="hole-media-tabs" style={{ gridTemplateColumns: '1fr 1fr', borderRadius: 12, marginBottom: 12 }}>
+                  <button
+                    id="guide-tab-overview"
+                    type="button"
+                    className={`hole-media-tab ${guideTab === 'overview' ? 'active' : ''}`}
+                    onClick={() => setGuideTab('overview')}
+                  >
+                    <MapIcon size={14} />
+                    Course Map
+                  </button>
+                  <button
+                    id="guide-tab-holes"
+                    type="button"
+                    className={`hole-media-tab ${guideTab === 'holes' ? 'active' : ''}`}
+                    onClick={() => setGuideTab('holes')}
+                  >
+                    <Compass size={14} />
+                    Browse Holes (1–18)
+                  </button>
+                </div>
+
+                {guideTab === 'overview' ? (
+                  <div>
+                    <a
+                      href={selectedTmccMeta.overviewMapUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ display: 'block', textDecoration: 'none' }}
+                    >
+                      <img
+                        src={selectedTmccMeta.overviewMapUrl}
+                        alt={`${selectedTmccMeta.name} Layout Map`}
+                        className="zoomed-course-img"
+                      />
+                    </a>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 }}>
+                      <span style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+                        Tap map to open full-res in new tab &amp; zoom
+                      </span>
+                      <a
+                        href={selectedTmccMeta.overviewMapUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hole-tip-toggle"
+                        style={{ color: 'var(--navy-primary)', textDecoration: 'none' }}
+                      >
+                        <ExternalLink size={13} />
+                        Open Full Map
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="hole-strip" style={{ marginBottom: 8 }}>
+                      {allCourseHoles.map((h, idx) => (
+                        <button
+                          key={h.hole}
+                          type="button"
+                          className={`hole-pill tabular ${guideHoleIdx === idx ? 'active' : ''}`}
+                          onClick={() => setGuideHoleIdx(idx)}
+                        >
+                          <span>{h.hole}</span>
+                          <span className="hole-pill-par">P{h.par}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {inspectedHole && (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8 }}>
+                          <div>
+                            <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: '1.08rem', color: 'var(--navy-primary)' }}>
+                              Hole {inspectedHole.hole} • Par {inspectedHole.par}
+                            </div>
+                            <div className="tabular" style={{ fontSize: '0.78rem', color: 'var(--ink-secondary)', fontWeight: 600 }}>
+                              {TEE_BOX_META[teeBox].label} Tee: {inspectedHole.distances[teeBox]}m •{' '}
+                              {inspectedHole.indexLadies !== undefined
+                                ? `SI M${inspectedHole.indexMen}/L${inspectedHole.indexLadies}`
+                                : `SI ${inspectedHole.indexMen}`}
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${guideHoleMedia === 'map' ? 'btn-primary' : 'btn-secondary'}`}
+                              style={{ minHeight: 32, padding: '0 10px', fontSize: '0.76rem' }}
+                              onClick={() => setGuideHoleMedia('map')}
+                            >
+                              Map
+                            </button>
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${guideHoleMedia === 'photo' ? 'btn-primary' : 'btn-secondary'}`}
+                              style={{ minHeight: 32, padding: '0 10px', fontSize: '0.76rem' }}
+                              onClick={() => setGuideHoleMedia('photo')}
+                            >
+                              Photo
+                            </button>
+                          </div>
+                        </div>
+
+                        {holeImgUrl && (
+                          <a
+                            href={holeImgUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ display: 'block', textDecoration: 'none' }}
+                          >
+                            <div className="hole-media-frame" style={{ borderRadius: 12 }}>
+                              <img
+                                src={holeImgUrl}
+                                alt={`Hole ${inspectedHole.hole}`}
+                                className={`hole-media-img ${guideHoleMedia === 'photo' ? 'cover' : 'contain'}`}
+                              />
+                            </div>
+                          </a>
+                        )}
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                          <span style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+                            Tap image to zoom in new tab
+                          </span>
+                          {activeUrl && (
+                            <a
+                              href={activeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="hole-tip-toggle"
+                              style={{ color: 'var(--navy-primary)', textDecoration: 'none' }}
+                            >
+                              <ExternalLink size={13} />
+                              Open Full
+                            </a>
+                          )}
+                        </div>
+
+                        <p className="hole-tip-text" style={{ marginTop: 8 }}>
+                          {inspectedHole.description}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
-              <img
-                src={zoomImage.url}
-                alt={zoomImage.title}
-                className="zoomed-course-img"
-              />
             </div>
-          </div>
-        )}
+          );
+        })()}
       </>
     );
   }
@@ -1064,22 +1235,24 @@ export const PlayTab: React.FC<PlayTabProps> = ({
               </div>
 
               {currentMediaUrl && (
-                <div className="hole-media-frame">
-                  <img
-                    src={currentMediaUrl}
-                    alt={currentMediaTitle}
-                    className={`hole-media-img ${
-                      mediaMode === 'photo' ? 'cover' : 'contain'
-                    }`}
-                    loading="lazy"
-                    onClick={() =>
-                      setZoomImage({
-                        url: currentMediaUrl,
-                        title: currentMediaTitle,
-                      })
-                    }
-                  />
-                </div>
+                <a
+                  href={currentMediaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ display: 'block', textDecoration: 'none' }}
+                  aria-label={`Open ${currentMediaTitle} in new tab to zoom`}
+                >
+                  <div className="hole-media-frame">
+                    <img
+                      src={currentMediaUrl}
+                      alt={currentMediaTitle}
+                      className={`hole-media-img ${
+                        mediaMode === 'photo' ? 'cover' : 'contain'
+                      }`}
+                      loading="lazy"
+                    />
+                  </div>
+                </a>
               )}
 
               <div className="hole-tip-bar">
@@ -1093,20 +1266,16 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                     <span>{showTip ? 'Hide Hole Strategy' : 'Hole Strategy & Course Tip'}</span>
                   </button>
                   {currentMediaUrl && (
-                    <button
-                      type="button"
+                    <a
+                      href={currentMediaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="hole-tip-toggle"
-                      style={{ color: 'var(--gold-text)' }}
-                      onClick={() =>
-                        setZoomImage({
-                          url: currentMediaUrl,
-                          title: currentMediaTitle,
-                        })
-                      }
+                      style={{ color: 'var(--gold-text)', textDecoration: 'none' }}
                     >
-                      <Maximize2 size={13} />
-                      <span>Zoom</span>
-                    </button>
+                      <ExternalLink size={13} />
+                      <span>Open Full</span>
+                    </a>
                   )}
                 </div>
                 {showTip && (
@@ -1208,19 +1377,16 @@ export const PlayTab: React.FC<PlayTabProps> = ({
               <h3 className="section-title">Hole-by-Hole Scorecard</h3>
             </div>
             {isTmccRound && (
-              <button
-                type="button"
+              <a
+                href={activeCourseMeta.overviewMapUrl}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="btn btn-outline btn-sm"
-                onClick={() =>
-                  setZoomImage({
-                    url: activeCourseMeta.overviewMapUrl,
-                    title: `${activeCourseMeta.name} — Full 18-Hole Layout Map`,
-                  })
-                }
+                style={{ textDecoration: 'none' }}
               >
                 <MapIcon size={14} />
                 Map
-              </button>
+              </a>
             )}
           </div>
           <div className="scorecard-scroll">
@@ -1389,32 +1555,6 @@ export const PlayTab: React.FC<PlayTabProps> = ({
           Finish &amp; Settle Round
         </button>
       </div>
-
-      {/* Fullscreen Image / Map Zoom Modal */}
-      {zoomImage && (
-        <div className="modal-backdrop" onClick={() => setZoomImage(null)}>
-          <div className="modal-sheet map-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="card-header">
-              <h3 className="section-title" style={{ fontSize: '1.05rem' }}>
-                {zoomImage.title}
-              </h3>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                aria-label="Close"
-                onClick={() => setZoomImage(null)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <img
-              src={zoomImage.url}
-              alt={zoomImage.title}
-              className="zoomed-course-img"
-            />
-          </div>
-        </div>
-      )}
 
       {/* Finish Confirmation Modal */}
       {showFinishModal && (
