@@ -34,9 +34,14 @@ export interface RoundPlayerResult {
   net: number;
 }
 
+import type { CoursePresetId, TeeBox } from '../data/gardenCourse';
+
 export interface ActiveRound {
   id: string;
+  courseId?: CoursePresetId;
   courseName: string;
+  teeBox?: TeeBox;
+  holeNumbers?: number[];
   startedAt: string;
   holesCount: number;
   trackPar: boolean;
@@ -65,14 +70,14 @@ export interface AppData {
 }
 
 export const AVATAR_COLORS = [
-  { id: 'augusta', hex: '#14452F', label: 'Augusta' },
-  { id: 'gold', hex: '#B88928', label: 'Club Gold' },
-  { id: 'navy', hex: '#1E3A5F', label: 'Blazer Navy' },
-  { id: 'terracotta', hex: '#B44C34', label: 'Bunker Clay' },
-  { id: 'pine', hex: '#2D6A4F', label: 'Fairway' },
-  { id: 'burgundy', hex: '#7A283B', label: 'Clubhouse Red' },
-  { id: 'slate', hex: '#4A5D6E', label: 'Links Slate' },
-  { id: 'espresso', hex: '#5C4033', label: 'Leather' },
+  { id: 'tmcc-navy', hex: '#11346E', label: 'TMCC Navy' },
+  { id: 'tmcc-gold', hex: '#C69941', label: 'Heritage Gold' },
+  { id: 'tmcc-royal', hex: '#23529F', label: 'Royal Blue' },
+  { id: 'tmcc-sky', hex: '#198FCD', label: 'Blue Tee' },
+  { id: 'tmcc-crimson', hex: '#B8252E', label: 'Red Tee' },
+  { id: 'garden-green', hex: '#1E6B47', label: 'Garden Fairway' },
+  { id: 'slate', hex: '#44556B', label: 'Club Slate' },
+  { id: 'charcoal', hex: '#222831', label: 'Black Tee' },
 ] as const;
 
 export const AVATAR_EMOJIS = [

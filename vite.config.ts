@@ -18,12 +18,12 @@ export default defineConfig(({ mode }) => {
           'pwa-512x512.png',
         ],
         manifest: {
-          name: 'Fairway Pot — Golf Wager Tracker',
-          short_name: 'Fairway Pot',
+          name: 'TMCC Wagers — Garden Course Tracker',
+          short_name: 'TMCC Wagers',
           description:
-            'Track friendly golf wagers, hole-by-hole scores, weighted payouts, and settlement history offline.',
-          theme_color: '#14452f',
-          background_color: '#f6f3ec',
+            'Track friendly golf wagers on Tanah Merah Country Club Garden Course with hole photos, stroke-saver maps, pars, and weighted payouts.',
+          theme_color: '#11346e',
+          background_color: '#f4f6f9',
           display: 'standalone',
           orientation: 'portrait',
           scope: base,

@@ -1,9 +1,13 @@
 import React, { useRef, useState } from 'react';
 import {
+  Check,
+  ClipboardCopy,
+  ClipboardPaste,
   Download,
   Pencil,
   Plus,
   Share,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -17,8 +21,10 @@ import {
 } from '../types/golf';
 import {
   createSampleCrew,
+  encodeTransferCode,
   exportAppDataJson,
   generateId,
+  mergeAppData,
   parseImportedBackup,
 } from '../lib/storage';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -29,7 +35,7 @@ interface CrewTabProps {
   onToast: (msg: string) => void;
 }
 
-const CURRENCIES = ['$', 'S$', '£', '€', 'A$', '¥'];
+const CURRENCIES = ['S$', '$', '£', '€', 'A$', '¥'];
 
 export const CrewTab: React.FC<CrewTabProps> = ({
   data,
@@ -41,6 +47,9 @@ export const CrewTab: React.FC<CrewTabProps> = ({
   const [name, setName] = useState('');
   const [emoji, setEmoji] = useState<string>(AVATAR_EMOJIS[0]);
   const [color, setColor] = useState<string>(AVATAR_COLORS[0].hex);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [showPasteModal, setShowPasteModal] = useState(false);
+  const [pasteInput, setPasteInput] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isStandalone =
@@ -119,6 +128,36 @@ export const CrewTab: React.FC<CrewTabProps> = ({
     onToast('Loaded 4 sample golfers');
   };
 
+  const handleCopyTransferCode = async () => {
+    const code = encodeTransferCode(data);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      onToast('Transfer code copied — paste on any device or update');
+      window.setTimeout(() => setCopiedCode(false), 2200);
+    } catch {
+      window.prompt('Copy your TMCC Wagers transfer code:', code);
+    }
+  };
+
+  const handleApplyPasteTransfer = (mode: 'merge' | 'replace') => {
+    const parsed = parseImportedBackup(pasteInput);
+    if (!parsed) {
+      onToast('Invalid transfer code or JSON');
+      return;
+    }
+    onUpdateData((prev) =>
+      mode === 'merge' ? mergeAppData(prev, parsed) : parsed
+    );
+    setShowPasteModal(false);
+    setPasteInput('');
+    onToast(
+      mode === 'merge'
+        ? `Merged ${parsed.players.length} golfers & ${parsed.history.length} rounds`
+        : 'Device data replaced from transfer'
+    );
+  };
+
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -129,15 +168,12 @@ export const CrewTab: React.FC<CrewTabProps> = ({
         onToast('Invalid backup file');
         return;
       }
-      if (
-        !window.confirm(
-          `Import ${parsed.players.length} players and ${parsed.history.length} past rounds? This replaces current device data.`
-        )
-      ) {
-        return;
-      }
-      onUpdateData(() => parsed);
-      onToast('Backup restored to this device');
+      const shouldMerge = window.confirm(
+        `Found ${parsed.players.length} players and ${parsed.history.length} past rounds.\n\nClick OK to MERGE with your current data (recommended), or Cancel to skip.`
+      );
+      if (!shouldMerge) return;
+      onUpdateData((prev) => mergeAppData(prev, parsed));
+      onToast('Backup merged onto this device');
     } catch {
       onToast('Could not read backup file');
     } finally {
@@ -167,7 +203,7 @@ export const CrewTab: React.FC<CrewTabProps> = ({
         {data.players.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '14px 4px 6px' }}>
             <p className="muted" style={{ marginTop: 0 }}>
-              Save your regular playing partners here once—their profiles stay remembered on this device.
+              Save your regular playing partners here once—their profiles stay remembered on this device across app updates.
             </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
               <button
@@ -233,10 +269,16 @@ export const CrewTab: React.FC<CrewTabProps> = ({
       </section>
 
       <section className="card">
-        <p className="section-kicker">Preferences</p>
-        <h2 className="section-title" style={{ marginBottom: 12 }}>
-          Currency &amp; Device Backup
-        </h2>
+        <div className="card-header">
+          <div>
+            <p className="section-kicker">Update-Proof Storage</p>
+            <h2 className="section-title">Sync, Backup &amp; Currency</h2>
+          </div>
+          <span className="badge badge-green">
+            <ShieldCheck size={13} />
+            Auto-Migrated
+          </span>
+        </div>
 
         <div className="field" style={{ marginBottom: 16 }}>
           <span className="field-label">Wager Currency</span>
@@ -258,20 +300,41 @@ export const CrewTab: React.FC<CrewTabProps> = ({
         </div>
 
         <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
-          All players, rounds, and settlements are saved locally on your iPhone. Export a backup anytime before switching phones or clearing Safari data.
+          Players and wager history are mirrored in both <strong>localStorage</strong> and <strong>IndexedDB</strong> and auto-migrate whenever you update the app. Use a <strong>Transfer Code</strong> to move data between phones or browsers.
         </p>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+          <button
+            id="transfer-copy-btn"
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleCopyTransferCode}
+          >
+            {copiedCode ? <Check size={15} /> : <ClipboardCopy size={15} />}
+            {copiedCode ? 'Code Copied' : 'Copy Transfer Code'}
+          </button>
+          <button
+            id="transfer-paste-btn"
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setShowPasteModal(true)}
+          >
+            <ClipboardPaste size={15} />
+            Paste Transfer Code
+          </button>
+        </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           <button
             id="backup-export-btn"
             type="button"
-            className="btn btn-outline btn-sm"
+            className="btn btn-secondary btn-sm"
             onClick={() => {
               exportAppDataJson(data);
               onToast('Backup JSON downloaded');
             }}
           >
-            <Download size={16} />
+            <Download size={15} />
             Export JSON
           </button>
           <button
@@ -280,8 +343,8 @@ export const CrewTab: React.FC<CrewTabProps> = ({
             className="btn btn-secondary btn-sm"
             onClick={() => fileInputRef.current?.click()}
           >
-            <Upload size={16} />
-            Restore JSON
+            <Upload size={15} />
+            Merge JSON
           </button>
           <input
             ref={fileInputRef}
@@ -292,6 +355,54 @@ export const CrewTab: React.FC<CrewTabProps> = ({
           />
         </div>
       </section>
+
+      {showPasteModal && (
+        <div className="modal-backdrop" onClick={() => setShowPasteModal(false)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="card-header">
+              <h3 className="section-title">Paste Transfer Code</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-label="Close"
+                onClick={() => setShowPasteModal(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="muted" style={{ marginTop: 0, marginBottom: 10 }}>
+              Paste a <code>TMCC1:...</code> transfer code (or raw backup JSON) from another device or preview.
+            </p>
+            <textarea
+              id="transfer-paste-textarea"
+              className="input"
+              rows={4}
+              placeholder="TMCC1:eyJ2ZXJzaW9uIjoxLC4uLn0="
+              value={pasteInput}
+              onChange={(e) => setPasteInput(e.target.value)}
+              style={{ resize: 'vertical', marginBottom: 12, fontFamily: 'monospace', fontSize: '0.8rem' }}
+            />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!pasteInput.trim()}
+                onClick={() => handleApplyPasteTransfer('merge')}
+              >
+                Merge (Keep Existing)
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={!pasteInput.trim()}
+                onClick={() => handleApplyPasteTransfer('replace')}
+              >
+                Replace All
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {!isStandalone && (
         <section className="card card-warm">

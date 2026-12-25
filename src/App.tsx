@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Clock, Flag, Scale, Users } from 'lucide-react';
 import type { AppData, CompletedRound } from './types/golf';
-import { loadAppData, saveAppData } from './lib/storage';
+import {
+  loadAppData,
+  loadFromIdb,
+  requestPersistentStorage,
+  saveAppData,
+} from './lib/storage';
+import { TMCC_ASSETS } from './data/gardenCourse';
 import { PlayTab } from './components/PlayTab';
 import { HistoryTab } from './components/HistoryTab';
 import { LedgerTab } from './components/LedgerTab';
@@ -18,6 +24,28 @@ export function App() {
   useEffect(() => {
     saveAppData(data);
   }, [data]);
+
+  // Request durable storage on iOS & auto-recover from IndexedDB mirror if localStorage was cleared
+  useEffect(() => {
+    void requestPersistentStorage();
+    void loadFromIdb().then((idbData) => {
+      if (!idbData) return;
+      setData((current) => {
+        const currentEmpty =
+          current.players.length === 0 &&
+          current.history.length === 0 &&
+          !current.activeRound;
+        const idbHasData =
+          idbData.players.length > 0 ||
+          idbData.history.length > 0 ||
+          Boolean(idbData.activeRound);
+        if (currentEmpty && idbHasData) {
+          return idbData;
+        }
+        return current;
+      });
+    });
+  }, []);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -88,26 +116,38 @@ export function App() {
     [data.history]
   );
 
+  const activeHoleDisplay = data.activeRound
+    ? data.activeRound.holeNumbers?.[data.activeRound.currentHole] ??
+      data.activeRound.currentHole + 1
+    : null;
+
   return (
     <div className="app-shell">
       <header className="app-header">
         <div className="brand-lockup">
           <div className="brand-emblem" aria-hidden="true">
-            <Flag size={18} />
+            <img
+              src={TMCC_ASSETS.logoUrl}
+              alt=""
+              className="brand-logo-img"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = 'none';
+              }}
+            />
           </div>
           <div>
-            <h1 className="brand-title">Fairway Pot</h1>
-            <div className="brand-subtitle">Friendly Golf Wagers</div>
+            <h1 className="brand-title">TMCC Wagers</h1>
+            <div className="brand-subtitle">Garden &amp; Tampines</div>
           </div>
         </div>
 
         {data.activeRound && activeTab !== 'play' && (
           <button
             type="button"
-            className="badge badge-green"
+            className="badge badge-navy"
             onClick={() => setActiveTab('play')}
           >
-            Live Round • Hole {data.activeRound.currentHole + 1}
+            Live • Hole {activeHoleDisplay}
           </button>
         )}
       </header>

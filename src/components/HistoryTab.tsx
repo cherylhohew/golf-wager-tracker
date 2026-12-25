@@ -237,12 +237,25 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                 <tr>
                   <th>Player</th>
                   {Array.from({ length: selectedRound.holesCount }).map((_, idx) => (
-                    <th key={idx}>{idx + 1}</th>
+                    <th key={idx}>{selectedRound.holeNumbers?.[idx] ?? idx + 1}</th>
                   ))}
                   <th>Tot</th>
                 </tr>
               </thead>
               <tbody>
+                {selectedRound.trackPar && (
+                  <tr style={{ background: 'var(--bg-surface-warm)' }}>
+                    <td style={{ fontWeight: 700, color: 'var(--navy-primary)' }}>Par</td>
+                    {selectedRound.pars.map((par, idx) => (
+                      <td key={idx} style={{ color: 'var(--navy-primary)', fontWeight: 600 }}>
+                        {par}
+                      </td>
+                    ))}
+                    <td style={{ fontWeight: 800, color: 'var(--navy-primary)' }}>
+                      {selectedRound.pars.reduce((a, b) => a + b, 0)}
+                    </td>
+                  </tr>
+                )}
                 {selectedRound.results.map((res) => {
                   const snap = selectedRound.playerSnapshots[res.playerId];
                   return (

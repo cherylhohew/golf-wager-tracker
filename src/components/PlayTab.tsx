@@ -1,11 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Flag,
+  Info,
   LayoutGrid,
   ListOrdered,
+  Map as MapIcon,
+  Maximize2,
   Minus,
   Plus,
   RotateCcw,
@@ -22,6 +27,16 @@ import {
   type CompletedRound,
   type PlayerProfile,
 } from '../types/golf';
+import {
+  TEE_BOX_META,
+  TMCC_ASSETS,
+  getCourseHoleByNumber,
+  getCourseHolesForPreset,
+  getCourseKeyFromPreset,
+  type CoursePresetId,
+  type TeeBox,
+  type TmccCourseKey,
+} from '../data/gardenCourse';
 import {
   calculateMinimumTransfers,
   calculateRoundResults,
@@ -44,6 +59,14 @@ interface PlayTabProps {
 
 const BUY_IN_PRESETS = [5, 10, 20, 50];
 
+type CourseFamily = TmccCourseKey | 'custom';
+type LoopOption = '18' | 'front9' | 'back9';
+
+function buildPresetId(family: CourseFamily, loop: LoopOption): CoursePresetId {
+  if (family === 'custom') return 'custom';
+  return `tmcc-${family}-${loop}` as CoursePresetId;
+}
+
 function ordinal(n: number): string {
   const s = ['th', 'st', 'nd', 'rd'];
   const v = n % 100;
@@ -56,7 +79,10 @@ export const PlayTab: React.FC<PlayTabProps> = ({
   onRoundFinished,
   onToast,
 }) => {
-  // Setup state
+  // Setup state (defaults to TMCC Garden Course 18 holes)
+  const [courseFamily, setCourseFamily] = useState<CourseFamily>('garden');
+  const [loopOption, setLoopOption] = useState<LoopOption>('18');
+  const [teeBox, setTeeBox] = useState<TeeBox>('blue');
   const [courseName, setCourseName] = useState('');
   const [holesMode, setHolesMode] = useState<'9' | '18' | 'custom'>('18');
   const [customHoles, setCustomHoles] = useState('12');
@@ -75,6 +101,9 @@ export const PlayTab: React.FC<PlayTabProps> = ({
 
   // Active round view state
   const [viewMode, setViewMode] = useState<'hole' | 'scorecard'>('hole');
+  const [mediaMode, setMediaMode] = useState<'photo' | 'map' | 'overview'>('photo');
+  const [showTip, setShowTip] = useState(false);
+  const [zoomImage, setZoomImage] = useState<{ url: string; title: string } | null>(null);
   const [showFinishModal, setShowFinishModal] = useState(false);
 
   const playerMap = useMemo(
@@ -82,10 +111,18 @@ export const PlayTab: React.FC<PlayTabProps> = ({
     [data.players]
   );
 
-  // Keep selectedIds valid if players were deleted on Crew tab
   const validSelectedIds = useMemo(
     () => selectedIds.filter((id) => playerMap.has(id)),
     [selectedIds, playerMap]
+  );
+
+  const coursePreset = buildPresetId(courseFamily, loopOption);
+  const isTmccPreset = courseFamily !== 'custom';
+  const selectedTmccMeta =
+    courseFamily === 'tampines' ? TMCC_ASSETS.tampines : TMCC_ASSETS.garden;
+  const presetHoles = useMemo(
+    () => getCourseHolesForPreset(coursePreset),
+    [coursePreset]
   );
 
   const syncWeightsForCount = (count: number) => {
@@ -135,12 +172,13 @@ export const PlayTab: React.FC<PlayTabProps> = ({
     onToast('Loaded 4 sample golfers');
   };
 
-  const parsedHoles =
-    holesMode === '9'
-      ? 9
-      : holesMode === '18'
-      ? 18
-      : Math.max(1, Math.min(36, parseInt(customHoles, 10) || 9));
+  const parsedHoles = isTmccPreset
+    ? presetHoles.length
+    : holesMode === '9'
+    ? 9
+    : holesMode === '18'
+    ? 18
+    : Math.max(1, Math.min(36, parseInt(customHoles, 10) || 9));
 
   const parsedBuyIn = Math.max(0, parseFloat(buyIn) || 0);
   const weightsSum = getWeightsSum(weights);
@@ -156,13 +194,36 @@ export const PlayTab: React.FC<PlayTabProps> = ({
     for (const id of validSelectedIds) {
       scores[id] = Array.from({ length: parsedHoles }, () => null);
     }
+
+    const loopSuffix =
+      loopOption === 'front9'
+        ? ' (Front 9)'
+        : loopOption === 'back9'
+        ? ' (Back 9)'
+        : '';
+
+    const resolvedCourseName = isTmccPreset
+      ? `${selectedTmccMeta.name}${loopSuffix}`
+      : courseName.trim();
+
+    const pars = isTmccPreset
+      ? presetHoles.map((h) => h.par)
+      : Array.from({ length: parsedHoles }, () => 4);
+
+    const holeNumbers = isTmccPreset
+      ? presetHoles.map((h) => h.hole)
+      : Array.from({ length: parsedHoles }, (_, i) => i + 1);
+
     const newRound: ActiveRound = {
       id: generateId('rd'),
-      courseName: courseName.trim(),
+      courseId: coursePreset,
+      courseName: resolvedCourseName,
+      teeBox: isTmccPreset ? teeBox : undefined,
+      holeNumbers,
       startedAt: new Date().toISOString(),
       holesCount: parsedHoles,
-      trackPar,
-      pars: Array.from({ length: parsedHoles }, () => 4),
+      trackPar: isTmccPreset ? true : trackPar,
+      pars,
       playerIds: validSelectedIds,
       buyIn: parsedBuyIn,
       weights: weights.slice(0, validSelectedIds.length),
@@ -171,7 +232,13 @@ export const PlayTab: React.FC<PlayTabProps> = ({
     };
     onUpdateData((prev) => ({ ...prev, activeRound: newRound }));
     setViewMode('hole');
-    onToast('Round started — play well!');
+    setMediaMode('photo');
+    setShowTip(false);
+    onToast(
+      isTmccPreset
+        ? `${selectedTmccMeta.shortName} started — play well!`
+        : 'Round started — play well!'
+    );
   };
 
   // --- ACTIVE ROUND HANDLERS ---
@@ -238,6 +305,7 @@ export const PlayTab: React.FC<PlayTabProps> = ({
   const setCurrentHole = (holeIndex: number) => {
     if (!round) return;
     const clamped = Math.max(0, Math.min(round.holesCount - 1, holeIndex));
+    setShowTip(false);
     onUpdateData((prev) =>
       prev.activeRound
         ? { ...prev, activeRound: { ...prev.activeRound, currentHole: clamped } }
@@ -267,26 +335,223 @@ export const PlayTab: React.FC<PlayTabProps> = ({
 
   // --- RENDER NEW ROUND SETUP ---
   if (!round) {
+    const presetParTotal = presetHoles.reduce((s, h) => s + h.par, 0);
+    const presetDistTotal = presetHoles.reduce(
+      (s, h) => s + h.distances[teeBox],
+      0
+    );
+
     return (
       <>
-        <section className="card card-hero">
-          <p className="section-kicker" style={{ color: '#e6ca7d' }}>
-            Clubhouse Tee Sheet
-          </p>
-          <h2 className="section-title" style={{ fontSize: '1.45rem', marginBottom: 6 }}>
-            Start a Friendly Wager
-          </h2>
-          <p style={{ margin: 0, fontSize: '0.9rem', color: 'rgba(250,248,243,0.82)' }}>
-            Pick your group, set the buy-in and 1st/2nd/3rd payout split, and track every hole offline.
-          </p>
+        {/* TMCC Hero Banner */}
+        <section
+          className="card card-hero card-hero-photo"
+          style={{
+            backgroundImage: `linear-gradient(155deg, rgba(17, 52, 110, 0.86) 0%, rgba(11, 36, 80, 0.9) 100%), url('${selectedTmccMeta.heroBannerUrl}')`,
+          }}
+        >
+          <div className="hero-content">
+            <p className="section-kicker" style={{ color: '#e8c97e' }}>
+              Tanah Merah Country Club
+            </p>
+            <h2 className="section-title" style={{ fontSize: '1.45rem', marginBottom: 6 }}>
+              {isTmccPreset ? `${selectedTmccMeta.shortName} Wagers` : 'Friendly Golf Wagers'}
+            </h2>
+            <p style={{ margin: 0, fontSize: '0.88rem', color: 'rgba(255,255,255,0.88)' }}>
+              {isTmccPreset
+                ? `Par ${selectedTmccMeta.par} ${selectedTmccMeta.designer} layout with hole photos, stroke-saver maps, and weighted payouts.`
+                : 'Track hole-by-hole scores, stroke differences, and weighted payouts offline on any course.'}
+            </p>
+          </div>
         </section>
 
-        {/* Step 1: Players */}
+        {/* Step 1: Course Selection */}
         <section className="card">
           <div className="card-header">
             <div>
               <p className="section-kicker">Step 1</p>
-              <h3 className="section-title">Select Players ({validSelectedIds.length})</h3>
+              <h3 className="section-title">Select Course</h3>
+            </div>
+            {isTmccPreset && (
+              <button
+                id="setup-course-map-btn"
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() =>
+                  setZoomImage({
+                    url: selectedTmccMeta.overviewMapUrl,
+                    title: `${selectedTmccMeta.name} — Full 18-Hole Layout Map`,
+                  })
+                }
+              >
+                <MapIcon size={15} />
+                Course Map
+              </button>
+            )}
+          </div>
+
+          <div className="course-family-grid">
+            {(
+              [
+                { id: 'garden', label: 'Garden', sub: 'Par 71' },
+                { id: 'tampines', label: 'Tampines', sub: 'Par 72' },
+                { id: 'custom', label: 'Custom', sub: 'Any holes' },
+              ] as const
+            ).map((fam) => (
+              <button
+                key={fam.id}
+                id={`course-family-${fam.id}`}
+                type="button"
+                className={`course-preset-btn ${
+                  courseFamily === fam.id ? 'selected' : ''
+                }`}
+                onClick={() => setCourseFamily(fam.id)}
+              >
+                <span className="course-preset-title">{fam.label}</span>
+                <span className="course-preset-sub">{fam.sub}</span>
+              </button>
+            ))}
+          </div>
+
+          {isTmccPreset ? (
+            <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="field">
+                <span className="field-label">Round Loop</span>
+                <div className="pill-group">
+                  {(
+                    [
+                      { id: '18', label: 'Full 18' },
+                      { id: 'front9', label: 'Front 9 (1–9)' },
+                      { id: 'back9', label: 'Back 9 (10–18)' },
+                    ] as const
+                  ).map((lp) => (
+                    <button
+                      key={lp.id}
+                      id={`loop-${lp.id}`}
+                      type="button"
+                      className={`pill ${loopOption === lp.id ? 'selected' : ''}`}
+                      onClick={() => setLoopOption(lp.id)}
+                    >
+                      {lp.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="field">
+                <span className="field-label">
+                  <span>Tee Box</span>
+                  <span className="tabular" style={{ color: 'var(--navy-primary)', fontWeight: 700 }}>
+                    Par {presetParTotal} • {presetDistTotal.toLocaleString()}m
+                  </span>
+                </span>
+                <div className="tee-grid">
+                  {(['black', 'blue', 'white', 'red'] as TeeBox[]).map((t) => {
+                    const meta = TEE_BOX_META[t];
+                    const dist = presetHoles.reduce(
+                      (sum, h) => sum + h.distances[t],
+                      0
+                    );
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        className={`tee-btn ${teeBox === t ? 'selected' : ''}`}
+                        onClick={() => setTeeBox(t)}
+                      >
+                        <span
+                          className="tee-dot"
+                          style={{
+                            backgroundColor: meta.color,
+                            border: meta.border ? `1.5px solid ${meta.border}` : undefined,
+                          }}
+                        />
+                        <span style={{ fontWeight: 700, fontSize: '0.82rem' }}>
+                          {meta.label}
+                        </span>
+                        <span className="tabular" style={{ fontSize: '0.72rem', opacity: 0.78 }}>
+                          {dist.toLocaleString()}m
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="field">
+                <label className="field-label" htmlFor="course-name-input">
+                  Course Name <span style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>(Optional)</span>
+                </label>
+                <input
+                  id="course-name-input"
+                  className="input"
+                  type="text"
+                  placeholder="e.g. Tampines Course, Sunday 9..."
+                  value={courseName}
+                  onChange={(e) => setCourseName(e.target.value)}
+                  maxLength={40}
+                />
+              </div>
+
+              <div className="field">
+                <span className="field-label">Number of Holes</span>
+                <div className="pill-group">
+                  {(['9', '18', 'custom'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      id={`holes-mode-${mode}`}
+                      type="button"
+                      className={`pill ${holesMode === mode ? 'selected' : ''}`}
+                      onClick={() => setHolesMode(mode)}
+                    >
+                      {mode === 'custom' ? 'Custom' : `${mode} Holes`}
+                    </button>
+                  ))}
+                </div>
+                {holesMode === 'custom' && (
+                  <input
+                    id="custom-holes-input"
+                    className="input tabular"
+                    type="number"
+                    min={1}
+                    max={36}
+                    value={customHoles}
+                    onChange={(e) => setCustomHoles(e.target.value)}
+                    style={{ marginTop: 6, maxWidth: 140 }}
+                  />
+                )}
+              </div>
+
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                    Track Par per hole
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+                    Off by default for custom courses
+                  </div>
+                </div>
+                <button
+                  id="track-par-toggle"
+                  type="button"
+                  role="switch"
+                  aria-checked={trackPar}
+                  className={`switch ${trackPar ? 'on' : ''}`}
+                  onClick={() => setTrackPar((v) => !v)}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Step 2: Players */}
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <p className="section-kicker">Step 2</p>
+              <h3 className="section-title">Select Flight ({validSelectedIds.length})</h3>
             </div>
             <button
               id="play-quick-add-toggle"
@@ -360,79 +625,6 @@ export const PlayTab: React.FC<PlayTabProps> = ({
           )}
         </section>
 
-        {/* Step 2: Course & Holes */}
-        <section className="card">
-          <p className="section-kicker">Step 2</p>
-          <h3 className="section-title" style={{ marginBottom: 14 }}>
-            Course &amp; Holes
-          </h3>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="field">
-              <label className="field-label" htmlFor="course-name-input">
-                Course Name <span style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>(Optional)</span>
-              </label>
-              <input
-                id="course-name-input"
-                className="input"
-                type="text"
-                placeholder="e.g. Marina Bay, Sunday 9..."
-                value={courseName}
-                onChange={(e) => setCourseName(e.target.value)}
-                maxLength={40}
-              />
-            </div>
-
-            <div className="field">
-              <span className="field-label">Number of Holes</span>
-              <div className="pill-group">
-                {(['9', '18', 'custom'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    id={`holes-mode-${mode}`}
-                    type="button"
-                    className={`pill ${holesMode === mode ? 'selected' : ''}`}
-                    onClick={() => setHolesMode(mode)}
-                  >
-                    {mode === 'custom' ? 'Custom' : `${mode} Holes`}
-                  </button>
-                ))}
-              </div>
-              {holesMode === 'custom' && (
-                <input
-                  id="custom-holes-input"
-                  className="input tabular"
-                  type="number"
-                  min={1}
-                  max={36}
-                  value={customHoles}
-                  onChange={(e) => setCustomHoles(e.target.value)}
-                  style={{ marginTop: 6, maxWidth: 140 }}
-                />
-              )}
-            </div>
-
-            <div className="toggle-row">
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-                  Track Par per hole
-                </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-                  Off by default for faster score entry
-                </div>
-              </div>
-              <button
-                id="track-par-toggle"
-                type="button"
-                role="switch"
-                aria-checked={trackPar}
-                className={`switch ${trackPar ? 'on' : ''}`}
-                onClick={() => setTrackPar((v) => !v)}
-              />
-            </div>
-          </div>
-        </section>
-
         {/* Step 3: Buy-in & Weighted Payout */}
         <section className="card">
           <div className="card-header">
@@ -487,7 +679,7 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                       alignItems: 'center',
                       gap: 4,
                       fontSize: '0.76rem',
-                      color: 'var(--green-deep)',
+                      color: 'var(--navy-primary)',
                       fontWeight: 700,
                     }}
                     onClick={() => syncWeightsForCount(validSelectedIds.length)}
@@ -544,7 +736,7 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                           />
                           <span style={{ fontWeight: 700, color: 'var(--ink-secondary)' }}>%</span>
                         </div>
-                        <span className="tabular" style={{ fontSize: '0.76rem', color: 'var(--green-text)', fontWeight: 600 }}>
+                        <span className="tabular" style={{ fontSize: '0.76rem', color: 'var(--navy-primary)', fontWeight: 700 }}>
                           {formatMoney(projected, data.currency)}
                         </span>
                       </div>
@@ -585,15 +777,49 @@ export const PlayTab: React.FC<PlayTabProps> = ({
           onClick={handleStartRound}
         >
           <Flag size={18} />
-          Start {parsedHoles}-Hole Round ({formatMoney(totalPot, data.currency)} Pot)
+          Tee Off — {parsedHoles} Holes ({formatMoney(totalPot, data.currency)} Pot)
         </button>
+
+        {zoomImage && (
+          <div className="modal-backdrop" onClick={() => setZoomImage(null)}>
+            <div className="modal-sheet map-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="card-header">
+                <h3 className="section-title" style={{ fontSize: '1.05rem' }}>
+                  {zoomImage.title}
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-label="Close map"
+                  onClick={() => setZoomImage(null)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <img
+                src={zoomImage.url}
+                alt={zoomImage.title}
+                className="zoomed-course-img"
+              />
+            </div>
+          </div>
+        )}
       </>
     );
   }
 
   // --- RENDER ACTIVE ROUND ---
   const holeIdx = round.currentHole;
+  const displayHoleNum = round.holeNumbers?.[holeIdx] ?? holeIdx + 1;
   const currentPar = round.pars[holeIdx] ?? 4;
+  const activeCourseKey = getCourseKeyFromPreset(round.courseId);
+  const activeCourseMeta =
+    activeCourseKey === 'tampines' ? TMCC_ASSETS.tampines : TMCC_ASSETS.garden;
+  const isTmccRound = activeCourseKey !== null;
+  const courseHole = isTmccRound
+    ? getCourseHoleByNumber(round.courseId, displayHoleNum)
+    : undefined;
+  const activeTee: TeeBox = round.teeBox ?? 'blue';
   const activePot = roundCents(round.buyIn * round.playerIds.length);
   const scoredHolesCount = Array.from({ length: round.holesCount }).filter((_, idx) =>
     round.playerIds.every((pid) => round.scores[pid]?.[idx] !== null)
@@ -601,13 +827,27 @@ export const PlayTab: React.FC<PlayTabProps> = ({
 
   const resultByPlayer = new Map(liveResults.map((r) => [r.playerId, r]));
 
+  const currentMediaUrl =
+    mediaMode === 'overview'
+      ? activeCourseMeta.overviewMapUrl
+      : mediaMode === 'map'
+      ? courseHole?.strokeSaverUrl
+      : courseHole?.photoUrl;
+
+  const currentMediaTitle =
+    mediaMode === 'overview'
+      ? `${activeCourseMeta.name} — Full 18-Hole Map`
+      : mediaMode === 'map'
+      ? `${activeCourseMeta.shortName} Hole ${displayHoleNum} — Stroke Saver Map`
+      : `${activeCourseMeta.shortName} Hole ${displayHoleNum} — Par ${currentPar}`;
+
   return (
     <>
       {/* Active Round Header Card */}
       <section className="card card-hero" style={{ padding: '16px 18px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div>
-            <p className="section-kicker" style={{ color: '#e6ca7d', marginBottom: 2 }}>
+            <p className="section-kicker" style={{ color: '#e8c97e', marginBottom: 2 }}>
               In Progress • {scoredHolesCount}/{round.holesCount} Holes Scored
             </p>
             <h2 className="section-title" style={{ fontSize: '1.3rem' }}>
@@ -615,10 +855,10 @@ export const PlayTab: React.FC<PlayTabProps> = ({
             </h2>
           </div>
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '0.72rem', color: 'rgba(250,248,243,0.7)', fontWeight: 600 }}>
+            <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.72)', fontWeight: 600 }}>
               POT
             </div>
-            <div className="tabular" style={{ fontFamily: 'var(--font-display)', fontSize: '1.25rem', fontWeight: 700, color: '#f3d586' }}>
+            <div className="tabular" style={{ fontFamily: 'var(--font-display)', fontSize: '1.25rem', fontWeight: 700, color: '#e8c97e' }}>
               {formatMoney(activePot, data.currency)}
             </div>
           </div>
@@ -631,8 +871,8 @@ export const PlayTab: React.FC<PlayTabProps> = ({
             className="btn btn-sm"
             style={{
               flex: 1,
-              background: viewMode === 'hole' ? '#faf8f3' : 'rgba(255,255,255,0.12)',
-              color: viewMode === 'hole' ? '#14452f' : '#faf8f3',
+              background: viewMode === 'hole' ? '#ffffff' : 'rgba(255,255,255,0.14)',
+              color: viewMode === 'hole' ? '#11346e' : '#ffffff',
             }}
             onClick={() => setViewMode('hole')}
           >
@@ -645,8 +885,8 @@ export const PlayTab: React.FC<PlayTabProps> = ({
             className="btn btn-sm"
             style={{
               flex: 1,
-              background: viewMode === 'scorecard' ? '#faf8f3' : 'rgba(255,255,255,0.12)',
-              color: viewMode === 'scorecard' ? '#14452f' : '#faf8f3',
+              background: viewMode === 'scorecard' ? '#ffffff' : 'rgba(255,255,255,0.14)',
+              color: viewMode === 'scorecard' ? '#11346e' : '#ffffff',
             }}
             onClick={() => setViewMode('scorecard')}
           >
@@ -661,6 +901,8 @@ export const PlayTab: React.FC<PlayTabProps> = ({
           {/* Hole Selector Strip */}
           <div className="hole-strip" role="tablist" aria-label="Holes">
             {Array.from({ length: round.holesCount }).map((_, idx) => {
+              const hNum = round.holeNumbers?.[idx] ?? idx + 1;
+              const hPar = round.pars[idx];
               const allScored = round.playerIds.every(
                 (pid) => round.scores[pid]?.[idx] !== null
               );
@@ -675,7 +917,10 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                   }`}
                   onClick={() => setCurrentHole(idx)}
                 >
-                  {idx + 1}
+                  <span>{hNum}</span>
+                  {round.trackPar && (
+                    <span className="hole-pill-par">P{hPar}</span>
+                  )}
                 </button>
               );
             })}
@@ -687,7 +932,8 @@ export const PlayTab: React.FC<PlayTabProps> = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              margin: '10px 0 14px',
+              gap: 8,
+              margin: '10px 0 12px',
               paddingBottom: 12,
               borderBottom: '1px solid var(--border-hairline)',
             }}
@@ -696,39 +942,78 @@ export const PlayTab: React.FC<PlayTabProps> = ({
               id="prev-hole-btn"
               type="button"
               className="btn btn-secondary btn-sm"
+              style={{ padding: '0 10px', flexShrink: 0 }}
               disabled={holeIdx === 0}
               onClick={() => setCurrentHole(holeIdx - 1)}
+              aria-label="Previous hole"
             >
-              <ChevronLeft size={16} />
-              Prev
+              <ChevronLeft size={18} />
             </button>
 
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.25rem', fontWeight: 700 }}>
-                Hole {holeIdx + 1}
+            <div style={{ textAlign: 'center', minWidth: 0, flex: 1 }}>
+              <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.25rem', fontWeight: 700, color: 'var(--navy-primary)', lineHeight: 1.15 }}>
+                Hole {displayHoleNum}
               </div>
-              {round.trackPar && (
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                  <button
-                    type="button"
-                    className="badge badge-neutral"
-                    onClick={() => setParForHole(holeIdx, currentPar - 1)}
-                    aria-label="Decrease par"
-                  >
-                    −
-                  </button>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--ink-secondary)' }}>
-                    Par {currentPar}
+              {courseHole ? (
+                <div
+                  className="tabular"
+                  style={{
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    color: 'var(--ink-secondary)',
+                    display: 'flex',
+                    gap: 6,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    whiteSpace: 'nowrap',
+                    marginTop: 3,
+                  }}
+                >
+                  <span>Par {courseHole.par}</span>
+                  <span>•</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span
+                      className="tee-dot-sm"
+                      style={{
+                        backgroundColor: TEE_BOX_META[activeTee].color,
+                        border: TEE_BOX_META[activeTee].border
+                          ? `1px solid ${TEE_BOX_META[activeTee].border}`
+                          : undefined,
+                      }}
+                    />
+                    {courseHole.distances[activeTee]}m
                   </span>
-                  <button
-                    type="button"
-                    className="badge badge-neutral"
-                    onClick={() => setParForHole(holeIdx, currentPar + 1)}
-                    aria-label="Increase par"
-                  >
-                    +
-                  </button>
+                  <span>•</span>
+                  <span>
+                    {courseHole.indexLadies !== undefined
+                      ? `SI M${courseHole.indexMen}/L${courseHole.indexLadies}`
+                      : `SI ${courseHole.indexMen}`}
+                  </span>
                 </div>
+              ) : (
+                round.trackPar && (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                    <button
+                      type="button"
+                      className="badge badge-neutral"
+                      onClick={() => setParForHole(holeIdx, currentPar - 1)}
+                      aria-label="Decrease par"
+                    >
+                      −
+                    </button>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                      Par {currentPar}
+                    </span>
+                    <button
+                      type="button"
+                      className="badge badge-neutral"
+                      onClick={() => setParForHole(holeIdx, currentPar + 1)}
+                      aria-label="Increase par"
+                    >
+                      +
+                    </button>
+                  </div>
+                )
               )}
             </div>
 
@@ -736,13 +1021,100 @@ export const PlayTab: React.FC<PlayTabProps> = ({
               id="next-hole-btn"
               type="button"
               className="btn btn-secondary btn-sm"
+              style={{ padding: '0 10px', flexShrink: 0 }}
               disabled={holeIdx === round.holesCount - 1}
               onClick={() => setCurrentHole(holeIdx + 1)}
+              aria-label="Next hole"
             >
-              Next
-              <ChevronRight size={16} />
+              <ChevronRight size={18} />
             </button>
           </div>
+
+          {/* TMCC Hole Photo / Stroke-Saver Map / Full Course Map Card */}
+          {courseHole && (
+            <div className="hole-guide-card">
+              <div className="hole-media-tabs">
+                <button
+                  id="media-tab-photo"
+                  type="button"
+                  className={`hole-media-tab ${mediaMode === 'photo' ? 'active' : ''}`}
+                  onClick={() => setMediaMode('photo')}
+                >
+                  <Camera size={14} />
+                  Photo
+                </button>
+                <button
+                  id="media-tab-map"
+                  type="button"
+                  className={`hole-media-tab ${mediaMode === 'map' ? 'active' : ''}`}
+                  onClick={() => setMediaMode('map')}
+                >
+                  <Compass size={14} />
+                  Hole Map
+                </button>
+                <button
+                  id="media-tab-overview"
+                  type="button"
+                  className={`hole-media-tab ${mediaMode === 'overview' ? 'active' : ''}`}
+                  onClick={() => setMediaMode('overview')}
+                >
+                  <MapIcon size={14} />
+                  Course Map
+                </button>
+              </div>
+
+              {currentMediaUrl && (
+                <div className="hole-media-frame">
+                  <img
+                    src={currentMediaUrl}
+                    alt={currentMediaTitle}
+                    className={`hole-media-img ${
+                      mediaMode === 'photo' ? 'cover' : 'contain'
+                    }`}
+                    loading="lazy"
+                    onClick={() =>
+                      setZoomImage({
+                        url: currentMediaUrl,
+                        title: currentMediaTitle,
+                      })
+                    }
+                  />
+                </div>
+              )}
+
+              <div className="hole-tip-bar">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="hole-tip-toggle"
+                    onClick={() => setShowTip((v) => !v)}
+                  >
+                    <Info size={14} />
+                    <span>{showTip ? 'Hide Hole Strategy' : 'Hole Strategy & Course Tip'}</span>
+                  </button>
+                  {currentMediaUrl && (
+                    <button
+                      type="button"
+                      className="hole-tip-toggle"
+                      style={{ color: 'var(--gold-text)' }}
+                      onClick={() =>
+                        setZoomImage({
+                          url: currentMediaUrl,
+                          title: currentMediaTitle,
+                        })
+                      }
+                    >
+                      <Maximize2 size={13} />
+                      <span>Zoom</span>
+                    </button>
+                  )}
+                </div>
+                {showTip && (
+                  <p className="hole-tip-text">{courseHole.description}</p>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Player Score Steppers */}
           <div>
@@ -755,7 +1127,7 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                     <PlayerAvatar
                       emoji={player?.emoji ?? '⛳'}
-                      color={player?.color ?? '#14452F'}
+                      color={player?.color ?? '#11346E'}
                       name={player?.name}
                     />
                     <div style={{ minWidth: 0 }}>
@@ -770,24 +1142,24 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                       >
                         {player?.name ?? 'Player'}
                       </div>
-                      <div className="tabular" style={{ fontSize: '0.78rem', color: 'var(--ink-secondary)', display: 'flex', gap: 5, alignItems: 'center', whiteSpace: 'nowrap' }}>
+                      <div className="tabular" style={{ fontSize: '0.76rem', color: 'var(--ink-secondary)', display: 'flex', gap: 4, alignItems: 'center', whiteSpace: 'nowrap' }}>
                         <span>
-                          Tot: <strong>{res?.holesCompleted ? res.totalStrokes : '—'}</strong>
+                          <strong>{res?.holesCompleted ? res.totalStrokes : '—'}</strong>
                         </span>
                         {res && res.holesCompleted > 0 && (
                           <span
                             className={`badge ${
-                              res.strokesBehindLeader === 0 ? 'badge-green' : 'badge-neutral'
+                              res.strokesBehindLeader === 0 ? 'badge-navy' : 'badge-neutral'
                             }`}
-                            style={{ padding: '1px 7px', fontSize: '0.7rem' }}
+                            style={{ padding: '1px 6px', fontSize: '0.68rem' }}
                           >
                             {res.strokesBehindLeader === 0
-                              ? 'Leader'
+                              ? 'Lead'
                               : `+${res.strokesBehindLeader}`}
                           </span>
                         )}
                         {res?.relativeToPar !== null && res?.relativeToPar !== undefined && (
-                          <span style={{ color: 'var(--ink-muted)' }}>
+                          <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>
                             ({formatStrokeDiff(res.relativeToPar)})
                           </span>
                         )}
@@ -830,33 +1202,53 @@ export const PlayTab: React.FC<PlayTabProps> = ({
         </section>
       ) : (
         <section className="card">
-          <p className="section-kicker">Full Card</p>
-          <h3 className="section-title" style={{ marginBottom: 10 }}>
-            Hole-by-Hole Scorecard
-          </h3>
+          <div className="card-header">
+            <div>
+              <p className="section-kicker">Full Card</p>
+              <h3 className="section-title">Hole-by-Hole Scorecard</h3>
+            </div>
+            {isTmccRound && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() =>
+                  setZoomImage({
+                    url: activeCourseMeta.overviewMapUrl,
+                    title: `${activeCourseMeta.name} — Full 18-Hole Layout Map`,
+                  })
+                }
+              >
+                <MapIcon size={14} />
+                Map
+              </button>
+            )}
+          </div>
           <div className="scorecard-scroll">
             <table className="scorecard-table tabular">
               <thead>
                 <tr>
                   <th>Player</th>
-                  {Array.from({ length: round.holesCount }).map((_, idx) => (
-                    <th key={idx}>
-                      <button
-                        type="button"
-                        style={{
-                          fontWeight: 700,
-                          color: idx === holeIdx ? 'var(--green-deep)' : 'inherit',
-                          textDecoration: idx === holeIdx ? 'underline' : 'none',
-                        }}
-                        onClick={() => {
-                          setCurrentHole(idx);
-                          setViewMode('hole');
-                        }}
-                      >
-                        {idx + 1}
-                      </button>
-                    </th>
-                  ))}
+                  {Array.from({ length: round.holesCount }).map((_, idx) => {
+                    const hNum = round.holeNumbers?.[idx] ?? idx + 1;
+                    return (
+                      <th key={idx}>
+                        <button
+                          type="button"
+                          style={{
+                            fontWeight: 700,
+                            color: idx === holeIdx ? 'var(--navy-primary)' : 'inherit',
+                            textDecoration: idx === holeIdx ? 'underline' : 'none',
+                          }}
+                          onClick={() => {
+                            setCurrentHole(idx);
+                            setViewMode('hole');
+                          }}
+                        >
+                          {hNum}
+                        </button>
+                      </th>
+                    );
+                  })}
                   <th>Tot</th>
                   <th>Diff</th>
                 </tr>
@@ -864,13 +1256,13 @@ export const PlayTab: React.FC<PlayTabProps> = ({
               <tbody>
                 {round.trackPar && (
                   <tr style={{ background: 'var(--bg-surface-warm)' }}>
-                    <td style={{ fontWeight: 700, color: 'var(--ink-muted)' }}>Par</td>
+                    <td style={{ fontWeight: 700, color: 'var(--navy-primary)' }}>Par</td>
                     {round.pars.map((par, idx) => (
-                      <td key={idx} style={{ color: 'var(--ink-muted)' }}>
+                      <td key={idx} style={{ color: 'var(--navy-primary)', fontWeight: 600 }}>
                         {par}
                       </td>
                     ))}
-                    <td style={{ fontWeight: 700 }}>
+                    <td style={{ fontWeight: 800, color: 'var(--navy-primary)' }}>
                       {round.pars.reduce((a, b) => a + b, 0)}
                     </td>
                     <td>—</td>
@@ -934,7 +1326,7 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                   </span>
                   <PlayerAvatar
                     emoji={player?.emoji ?? '⛳'}
-                    color={player?.color ?? '#14452F'}
+                    color={player?.color ?? '#11346E'}
                     size="sm"
                   />
                   <div>
@@ -943,11 +1335,15 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                     </div>
                     <div className="tabular" style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
                       {res.holesCompleted > 0
-                        ? `${res.totalStrokes} strokes (${
+                        ? `${res.totalStrokes} (${
                             res.strokesBehindLeader === 0
                               ? 'Leader'
                               : `+${res.strokesBehindLeader}`
-                          }) • ${res.weightPct}%`
+                          })${
+                            res.relativeToPar !== null
+                              ? ` • ${formatStrokeDiff(res.relativeToPar)} par`
+                              : ''
+                          } • ${res.weightPct}%`
                         : 'No holes scored yet'}
                     </div>
                   </div>
@@ -993,6 +1389,32 @@ export const PlayTab: React.FC<PlayTabProps> = ({
           Finish &amp; Settle Round
         </button>
       </div>
+
+      {/* Fullscreen Image / Map Zoom Modal */}
+      {zoomImage && (
+        <div className="modal-backdrop" onClick={() => setZoomImage(null)}>
+          <div className="modal-sheet map-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-header">
+              <h3 className="section-title" style={{ fontSize: '1.05rem' }}>
+                {zoomImage.title}
+              </h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-label="Close"
+                onClick={() => setZoomImage(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <img
+              src={zoomImage.url}
+              alt={zoomImage.title}
+              className="zoomed-course-img"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Finish Confirmation Modal */}
       {showFinishModal && (
@@ -1094,7 +1516,7 @@ export const PlayTab: React.FC<PlayTabProps> = ({
                           <strong>{from?.name ?? 'Player'}</strong> pays{' '}
                           <strong>{to?.name ?? 'Player'}</strong>
                         </span>
-                        <span className="tabular" style={{ fontWeight: 800, color: 'var(--green-text)' }}>
+                        <span className="tabular" style={{ fontWeight: 800, color: 'var(--navy-primary)' }}>
                           {formatMoney(tr.amount, data.currency)}
                         </span>
                       </div>
